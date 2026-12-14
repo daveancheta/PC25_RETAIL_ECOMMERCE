@@ -1,0 +1,6 @@
+payment_type,payment_records,orders,total_payment_value,median_value
+credit_card,76795,76505,12542084.19,106.87
+boleto,19784,19784,2869361.27,93.89
+voucher,5775,3866,379436.87,39.28
+debit_card,1529,1528,217989.79,89.3
+not_defined,3,3,0,0

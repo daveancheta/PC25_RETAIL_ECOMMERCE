@@ -1,0 +1,2 @@
+n,breusch_pagan_chisq,breusch_pagan_p,max_cooks_distance,n_cooks_gt_4_over_n,max_leverage,n_high_leverage
+99437,14.109165215993837,1.7250122011763403e-4,0.34667353812295104,618,0.078043575547121255,5218

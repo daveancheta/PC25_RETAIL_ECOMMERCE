@@ -1,0 +1,2 @@
+distinct_orders,order_rows,total_item_revenue,total_freight,total_payments,orders_with_payment,orders_with_items,avg_review
+99441,99441,13591643.699999994,2251909.54,16008872.120000001,99440,98666,4.08642062404257

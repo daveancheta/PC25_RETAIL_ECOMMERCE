@@ -1,0 +1,27 @@
+{
+    "id": "B5825962",
+    "path": "C:/projects/PC25_RETAIL_ECOMMERCE/01_DATA/D2_SUPPLEMENTARY/02_marketing_import.R",
+    "project_path": "01_DATA/D2_SUPPLEMENTARY/02_marketing_import.R",
+    "type": "r_source",
+    "hash": "33463033",
+    "contents": "",
+    "dirty": false,
+    "created": 1797085293411.0,
+    "source_on_save": false,
+    "relative_order": 2,
+    "properties": {
+        "tempName": "Untitled1",
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "15,53",
+        "scrollLine": "0"
+    },
+    "folds": "",
+    "lastKnownWriteTime": 1797085331,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1797085331485,
+    "read_only": false,
+    "read_only_alternatives": []
+}

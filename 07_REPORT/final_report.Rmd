@@ -1,0 +1,268 @@
+---
+title: "Retail E-commerce Data Analysis"
+subtitle: "Student project report"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float: true
+    number_sections: false
+    theme: flatly
+    self_contained: true
+    fig_width: 7.2
+    fig_height: 4.2
+  word_document:
+    toc: true
+    toc_depth: 2
+    number_sections: false
+    fig_width: 7.2
+    fig_height: 4.2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=FALSE,warning=FALSE,message=FALSE,fig.align='center',out.width='95%')
+knitr::opts_knit$set(root.dir='..')
+ rmarkdown::find_pandoc(dir='C:/Program Files/RStudio/resources/app/bin/quarto/bin/tools')
+setwd('..')
+library(tidyverse); library(knitr)
+obj<-readRDS('04_ANALYSIS/analysis_objects.rds')
+quality<-read_csv('04_ANALYSIS/data_dimensions_duplicates.csv',show_col_types=FALSE)
+missing<-read_csv('04_ANALYSIS/missing_by_variable.csv',show_col_types=FALSE)
+method<-read_csv('04_ANALYSIS/payment_summary.csv',show_col_types=FALSE)
+category<-read_csv('04_ANALYSIS/category_summary.csv',show_col_types=FALSE)
+metrics<-read_csv('04_ANALYSIS/key_metrics.csv',show_col_types=FALSE)
+groups<-obj$review_test_data |> group_by(delivery_group) |> summarise(n=n(),mean=mean(review_score),sd=sd(review_score),median=median(review_score),.groups='drop')
+test<-obj$welch; lin1<-broom::tidy(obj$lin1,conf.int=TRUE);lin2<-broom::tidy(obj$lin2,conf.int=TRUE)
+log_eval<-read_csv('04_ANALYSIS/logistic_evaluation.csv',show_col_types=FALSE)
+log_or<-read_csv('04_ANALYSIS/logistic_odds_ratios.csv',show_col_types=FALSE)
+anc_test<-read_csv('04_ANALYSIS/ancova_slope_test.csv',show_col_types=FALSE)
+fc_metrics<-read_csv('04_ANALYSIS/cpi_forecast_metrics.csv',show_col_types=FALSE)
+future<-read_csv('04_ANALYSIS/cpi_forecast_12m.csv',show_col_types=FALSE)
+diag<-read_csv('04_ANALYSIS/linear_diagnostics.csv',show_col_types=FALSE)
+cpi_diag<-read_csv('04_ANALYSIS/cpi_model_diagnostics.csv',show_col_types=FALSE)
+fmt<-function(x,d=2) format(round(x,d),big.mark=',',nsmall=d,scientific=FALSE)
+```
+
+# 1. Introduction
+
+In this project, I analyzed Olist's Brazilian marketplace data and the Philippine Statistics Authority (PSA) monthly year-on-year Consumer Price Index (CPI) series. I checked and cleaned the tables, described order and payment activity, tested reviews by delivery timeliness, fitted linear and logistic regressions, assessed an ANCOVA assumption, and forecast CPI for twelve months.
+
+The Olist files contain **`r fmt(metrics$distinct_orders,0)` distinct orders** and **R$`r fmt(metrics$total_payments,2)` recorded payment value**. Credit card is the most frequent payment method. Late delivered orders have much lower reviews than on-time deliveries. Payment regression fits are high partly because item prices and freight make up much of the payment total. The delivery classifier has chance-level AUC and fails to identify the minority unfinished orders. Product category groups have different freight-price slopes, violating standard ANCOVA's shared-slope assumption. The CPI ARIMA forecast beat a seasonal-naive benchmark in a recent holdout, but forecast intervals widen with time.
+
+# 2. Background of the Study
+
+Retail and e-commerce businesses need to understand order activity, customer experience, payment behavior, and delivery performance. Transaction datasets often store orders, items, payments, reviews, customers, and sellers in separate tables, so the unit of analysis and join structure affect every summary. A separate macroeconomic series can add context for planning, but it should remain separate when it describes a different country and population.
+
+Olist's public marketplace data provide a realistic example of a normalized online-retail dataset. The supplementary lead and closed-deal records describe seller acquisition. The PSA CPI series tracks Philippine national inflation. The Online Retail II workbook provides a separate retailer's line-level transactions for validation. These sources answer related retail questions, but they do not share a common observational unit.
+
+# 3. Objectives and Research Questions
+
+The project objectives were to describe Olist order and payment activity, examine product category and review patterns, test the association between delivery timeliness and review score, model order-level payment amounts, assess delivery prediction, compare product prices across categories after accounting for freight, forecast PSA year-on-year CPI, and connect results to practical retail recommendations.
+
+The main research questions were: How many orders and what recorded sales values appear in Olist? Which categories and payment methods are most common? Do on-time and late deliveries have different mean review scores? How do item price and freight relate to payment total? Can selected order information predict delivery status? Do category groups have different item prices after accounting for freight? What does a time-series model forecast for monthly PSA CPI? What actions are supported by the findings and what are their limits?
+
+# 4. Dataset Description and Sources
+
+## Sources and scope
+
+The primary Olist CSVs in `01_DATA/D1_PRIMARY` are the Brazilian marketplace dataset distributed at [Kaggle: Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce). The project files do not preserve the download date or license acceptance record. The lead and closed-deal CSVs in `01_DATA/D2_SUPPLEMENTARY` are Olist seller-acquisition funnel data, not retail orders. The separate `online_retail_II.xlsx` validation workbook is associated with the [UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/502/online+retail+ii); I did not merge it with Olist because it is a different retailer and period. The workbook under `01_DATA/D3_TIME_SERIES` is the PSA *Statistical Tables on November 2026 CPI for All Income Households (2018=100)*. Table 14 is “Year-on-Year Changes of the Consumer Price Index in Percent for All Items in the Philippines”; the workbook credits PSA and the final observation is November 2026.
+
+## Dimensions and duplicate checks
+
+Rows are logical CSV records parsed by R (quoted multi-line review text is handled as one record). Exact duplicates mean fully identical rows. Repeated order identifiers in item, payment, or review records can be valid because an order can contain multiple rows.
+
+```{r}
+kable(quality,col.names=c('Dataset','Rows','Columns','Exact duplicate rows'))
+```
+
+The two validation workbook sheets contain 525,461 rows by 8 columns (2009–2010) and 541,910 rows by 8 columns (2010–2011). Their fully duplicated row counts are 6,865 and 5,268; each sheet has missing values only in `Description` and `Customer ID` (2,928 and 107,927 missing in the first sheet; 1,454 and 135,080 in the second). These transaction-level rows can represent repeated product lines and were not deduplicated because the workbook is not used in the main models. The raw PSA Table 14 worksheet is 43 by 26 cells including title/header rows and blank spacer cells; its reshaped monthly series is 395 by 4 columns (year, month, value, date). Blank cells in the raw CPI layout are formatting/spacer cells; the tidy series contains no missing monthly values through November 2026.
+
+## Variable descriptions
+
+The main order variables are `order_id` (order key), `customer_id` (linked customer), `order_status` (lifecycle), and purchase, approval, carrier handoff, actual delivery, and estimated delivery timestamps. Item fields identify the order line, product, seller, shipping deadline, item `price`, and `freight_value` in BRL. Payment rows identify order, sequence, method, installment count, and payment amount. Review fields identify review/order, the 1–5 score, optional text, and creation/response timestamps. Product fields describe category, text/photo measures, and dimensions/weight. Customer/seller tables contain record IDs and postal/city/state. The translation table maps Portuguese categories to English. Marketing leads contain lead ID, first-contact date, landing page, and origin. Closed deals contain lead/seller/representative IDs, won date, segment/type/profile, company/GTIN indicators, stock, catalog size, and declared revenue. Table 14 contains year/month cells and year-on-year CPI percentage.
+
+## Missing values and data problems
+
+Missingness was counted separately for every variable. Optional review text and incomplete delivery events are not interchangeable with missing order keys. Delivery timestamps are absent for many canceled, unavailable, or unfinished orders. Product attributes are missing for a portion of products, and review titles/messages are frequently blank. The table below lists every field with missing values.
+
+```{r}
+miss<-missing |> filter(missing>0) |> arrange(desc(missing_pct),dataset,variable) |> mutate(missing_pct=paste0(fmt(missing_pct,2),'%'))
+kable(miss,col.names=c('Dataset','Variable','Missing','Missing %'))
+```
+
+# 5. Data Cleaning and Preparation
+
+The supplied R import script parsed order timestamps and retained distinct, nonmissing order IDs. My analysis found no missing or duplicate order IDs, so all 99,441 order rows remained. I retained item/payment/review row grain, then separately aggregated items, payments, and reviews to one row per order before joining, preventing duplicated totals. I joined product categories to the English translation file and preserved untranslated values. For Table 14, I skipped title/header rows, ignored spacer columns and the annual-average column, and reshaped the month cells into monthly dates from January 1994 to November 2026. I did not impute scores, timestamps, or monetary values.
+
+For the validation workbook, I inspected the two annual sheets and their missingness but did not merge or deduplicate them because this analysis uses Olist as the main marketplace dataset. The Online Retail II `Quantity` and `Price` fields can include returns and negative transactions; its rows are retained as provided in the separate dashboard view.
+
+# 6. Exploratory Data Analysis
+
+## Orders, sales, categories, payment, and reviews
+
+There are **`r fmt(metrics$distinct_orders,0)` unique orders**. I define merchandise sales as item price, freight as item freight charges, and recorded payments as all payment rows summed. This keeps unlike measures separate. Totals: merchandise **R$`r fmt(metrics$total_item_revenue,2)`**, freight **R$`r fmt(metrics$total_freight,2)`**, payment records **R$`r fmt(metrics$total_payments,2)`**. Payments exist for `r fmt(metrics$orders_with_payment,0)` orders and item lines for `r fmt(metrics$orders_with_items,0)` orders. Orders may use multiple payments, so payment-type counts can overlap.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/monthly_orders.png'))
+```
+
+The most frequent category is **`r category$category[1]`** (`r fmt(category$item_rows[1],0)` item rows); other leading categories are `r paste(category$category[2:5],collapse=', ')`. Category volume does not equal category revenue.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/top_categories.png'))
+kable(category |> slice_head(n=10),digits=0,caption='Top category item counts and merchandise value')
+```
+
+Credit card appears on `r fmt(method$orders[method$payment_type=='credit_card'],0)` distinct orders, versus `r fmt(method$orders[method$payment_type=='boleto'],0)` for boleto. `not_defined` appears on only three records with zero value and is a data-quality exception.
+
+```{r}
+kable(method |> select(payment_type,payment_records,orders,total_payment_value,median_value),digits=2)
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/payment_methods.png'))
+```
+
+Mean observed review score is **`r fmt(metrics$avg_review,2)`/5**. Review score is ordinal and bounded; comments are optional and missing often. I use per-order mean score in the test below to avoid counting an order more than once.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/review_scores.png'))
+```
+
+# 7. Hypothesis Testing
+
+Research question: Among completed, reviewed orders with both actual and estimated delivery dates, does mean review score differ between late and on-time deliveries? On-time is actual delivery no later than the estimate; late is after it.
+
+- **H0:** Mean order review score is equal for late and on-time deliveries.
+- **H1:** The two population means differ.
+- **Test:** Two-sided Welch independent-samples t-test, alpha = 0.05. Welch's test does not assume equal variances. I also report medians because scores are ordinal.
+
+```{r}
+kable(groups |> mutate(mean=round(mean,3),sd=round(sd,3),median=round(median,2)))
+```
+
+Late mean = **`r fmt(groups$mean[groups$delivery_group=='Late'],3)`** (n=`r fmt(groups$n[groups$delivery_group=='Late'],0)`); on-time mean = **`r fmt(groups$mean[groups$delivery_group=='On time'],3)`** (n=`r fmt(groups$n[groups$delivery_group=='On time'],0)`). Difference (late minus on-time) = `r fmt(test$estimate[1]-test$estimate[2],3)` points, 95% CI [`r fmt(test$conf.int[1],3)`, `r fmt(test$conf.int[2],3)`]; t(`r fmt(test$parameter,1)`) = `r fmt(unname(test$statistic),2)`, p < 0.001. I reject H0. Late delivery is strongly associated with lower scores in this sample; this does not prove delay alone caused the difference.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/review_on_time_late.png'))
+```
+
+# 8. Linear Regression
+
+The outcome is order-level payment total in BRL. The simple predictor is aggregate item price. The multiple predictors are item price and freight, using orders with positive recorded payments (n=`r fmt(nrow(obj$moddata),0)`). Each input was aggregated before joining.
+
+The simple model's item-price slope is **`r fmt(coef(obj$lin1)[2],3)`**, with R-squared `r fmt(summary(obj$lin1)$r.squared,4)`. In the multiple model, item price has coefficient `r fmt(coef(obj$lin2)['item_price_total'],3)` and freight `r fmt(coef(obj$lin2)['freight_total'],3)`; R-squared is `r fmt(summary(obj$lin2)$r.squared,4)`. Thus, holding freight fixed, an additional R$1 of item price aligns with about R$1 additional payment; an additional R$1 freight aligns with about R$0.93. These near-one coefficients and high fit are expected because those amounts compose payment. This is an accounting relationship, not causal evidence or a surprising behavioral discovery.
+
+```{r}
+kable(lin1 |> select(term,estimate,std.error,conf.low,conf.high,p.value),digits=4,caption='Simple model')
+kable(lin2 |> select(term,estimate,std.error,conf.low,conf.high,p.value),digits=4,caption='Multiple model')
+```
+
+# 9. Model Diagnostics and Data Ethics
+
+The multiple model shows nonconstant residual spread (Breusch–Pagan-style chi-square = `r fmt(diag$breusch_pagan_chisq,2)`, p = `r format(diag$breusch_pagan_p,scientific=TRUE,digits=3)`). Diagnostic plots show right-skew/extreme positive residuals. `r fmt(diag$n_cooks_gt_4_over_n,0)` rows exceeded the screening cutoff Cook's D > 4/n. They should be investigated, not automatically deleted. Conventional standard errors should be read cautiously; robust errors, transformations, and sensitivity checks would help.
+
+The Olist data are historical, observational, and specific to one Brazilian platform. Reviews are selectively observed; delivery timestamps are incomplete; optional product/review attributes are missing; and geolocation has repeated rows. The PSA CPI series is Philippine national inflation, not a measure of Olist customers or costs. Customer IDs and location fields can be sensitive when combined. I did not identify customers, did not publish row-level records, and used only aggregate findings. Raw access should be limited, unnecessary identifiers removed from extracts, and location reporting aggregated.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/linear_diagnostics.png'))
+```
+
+# 10. Logistic Regression
+
+The binary outcome is 1 for delivered and 0 for shipped, invoiced, processing, approved, or created. I excluded canceled and unavailable orders because they represent different outcomes. Predictors were log item value, log freight, log item count, and purchase-date trend. I sorted by purchase timestamp and used the earliest 80% for training and latest 20% for testing, excluding actual delivery timestamps as predictors to avoid outcome leakage.
+
+The test set had `r fmt(log_eval$n_test,0)` orders and `r fmt(100*log_eval$prevalence,2)`% were delivered. At threshold 0.5, AUC=`r fmt(log_eval$auc,3)`, accuracy=`r fmt(100*log_eval$accuracy,2)`%, sensitivity=`r fmt(100*log_eval$sensitivity,1)`%, specificity=`r fmt(100*log_eval$specificity,1)`%. A majority-class rule that always predicts delivered has `r fmt(100*log_eval$prevalence,2)`% accuracy. The classifier therefore has chance-level discrimination and misses unfinished orders; accuracy is misleading because of imbalance. More order-time information and class-aware calibration/evaluation are needed before practical use.
+
+```{r}
+kable(log_or |> select(term,estimate,conf.low,conf.high,p.value),digits=3,caption='Odds ratios (training model)')
+kable(log_eval,digits=3,caption='Chronological holdout performance')
+```
+
+# 11. ANCOVA
+
+I compared item price across the five most frequent product categories, adjusting for freight value. The outcome is item price, category is the group, and freight is the numeric covariate. There are `r fmt(nobs(obj$anc_shared),0)` item rows. Standard ANCOVA requires category groups to have parallel price-versus-freight slopes. Comparing the additive model with a category-by-freight interaction gave F(`r fmt(anc_test$Df[2],0)`, `r fmt(anc_test$Res.Df[2],0)`) = `r fmt(anc_test$F[2],2)`, p < 0.001. The equal-slope assumption fails, so standard shared-slope adjusted means are not a valid final comparison. The interaction model suggests the freight-price relationship varies by category. Item lines from one order can be correlated, so a stronger follow-up would account for order clustering.
+
+```{r}
+kable(anc_test,digits=3,caption='ANCOVA equal-slope assumption test')
+```
+
+The fitted interaction slopes are about R$3.42 per R$1 freight in the reference bed/bath/table category, R$4.59 in computers/accessories, R$2.58 in furniture/decor, R$4.49 in health/beauty, and R$5.45 in sports/leisure. These category-specific slopes describe the fitted data; they are not causal effects.
+
+# 12. Time-Series Forecasting
+
+Table 14 was reshaped to **`r nrow(obj$cpi)` monthly observations**, January 1994–November 2026. The series has long-term changes and notable recent fluctuation. Since the series is already year-on-year inflation, I do not assume it has the same monthly seasonality as an index-level series.
+
+I compared seasonal naive with seasonal ARIMA using the final 36 months as chronological test data. ARIMA RMSE was `r fmt(obj$cpi_metrics$RMSE[obj$cpi_metrics$model=='Auto ARIMA'],2)` percentage points and MAE `r fmt(obj$cpi_metrics$MAE[obj$cpi_metrics$model=='Auto ARIMA'],2)`, compared with seasonal-naive RMSE `r fmt(obj$cpi_metrics$RMSE[obj$cpi_metrics$model=='Seasonal naive'],2)` and MAE `r fmt(obj$cpi_metrics$MAE[obj$cpi_metrics$model=='Seasonal naive'],2)`. The model refit on all data was **seasonal ARIMA(2,1,0)(1,0,1)[12]**. Ljung–Box residual p=`r fmt(cpi_diag$residual_lb_p,3)`; this check did not find strong leftover autocorrelation, but cannot prove the model is correct.
+
+December 2026 point forecast is **`r fmt(future$mean[1],2)`%**, with 95% interval `r fmt(future$lo95[1],2)`% to `r fmt(future$hi95[1],2)`%. The forecast is not an official PSA projection. Intervals widen with horizon and unexpected policy, supply, or economic shocks are not captured.
+
+```{r}
+knitr::include_graphics(normalizePath('05_VISUALIZATIONS/cpi_forecast.png'))
+kable(future |> mutate(across(where(is.numeric),~round(.x,2))),caption='Twelve-month forecasts and prediction intervals')
+```
+
+# 13. Integrated Findings and Recommendations
+
+The strongest actionable result is the association between delivery lateness and lower customer scores. Retailers could monitor delivery timeliness alongside reviews and investigate carrier/seller bottlenecks, while remembering this association is not causal. Category item counts can inform inventory review, but the observations are historical. Credit card checkout should remain reliable given its frequency, while alternate methods remain relevant. The delivery classifier should not be deployed because it does not identify unfinished cases. CPI point forecasts can support scenario planning only when their intervals and Philippine national scope are respected.
+
+| Result | Evidence | Recommendation | Limit |
+|---|---|---|---|
+| Late deliveries have lower scores | 2.57 late vs 4.29 on-time; p < 0.001 | Monitor delivery performance with review trends | Reviewed delivered orders only; association is not causation |
+| Bed/bath/table has most item lines | 11,115 lines | Use category volume as one input to inventory monitoring | Historical Olist period, not present-day demand |
+| Credit card is most common | 76,505 orders with card record | Maintain dependable card checkout and alternatives | Payment method counts overlap |
+| Delivery model is not useful | AUC 0.501; specificity 0% at 0.5 threshold | Do not use for operational prediction in this form | Severe outcome imbalance and limited predictors |
+| CPI model forecast has uncertainty | ARIMA holdout RMSE 2.21 pp | Use forecast range for scenarios, not a single promise | CPI is Philippine national series; shocks can break trend |
+
+# 14. Limitations
+
+This project uses observational secondary data and cannot establish causation. Olist coverage is limited to one historical Brazilian marketplace; timestamps, reviews, and product characteristics are incomplete. Payment regression reflects a near accounting identity. The delivery outcome is highly imbalanced, ANCOVA's shared-slope assumption failed, and line items may be clustered within orders. CPI and Olist have different populations and were not merged. The CPI model was selected and assessed on this available historical series, so forecast accuracy can change when new economic conditions appear.
+
+# 15. Conclusion
+
+The analyses show that delivery reliability is closely associated with customer review scores in the observed Olist orders. Category demand and credit-card usage are concentrated enough to guide monitoring, while the payment regressions mostly restate the arithmetic connection among item prices, freight, and payments. The current delivery model has inadequate discrimination, and the ANCOVA equal-slope condition does not hold. The PSA CPI forecast provides a planning range rather than a guaranteed value. Retail decisions should use these results with their source, period, and model limits in view.
+
+# 16. References
+
+## Sources and reproducibility
+
+- [Olist Brazilian E-Commerce Public Dataset, Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce).
+- [Online Retail II, UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/502/online+retail+ii), inspected only as separate validation data.
+- Philippine Statistics Authority, Table 14 in the supplied *Statistical Tables on November 2026 CPI for All Income Households (2018=100)* workbook.
+- Analysis scripts and numeric outputs are saved under `04_ANALYSIS/`; plots are saved in `05_VISUALIZATIONS/`. Analysis used R packages tidyverse, readxl, janitor, broom, and forecast; seed set to 25.
+
+# 17. Appendices
+
+## Variable guide
+
+The following describes the fields most relevant to analysis; ID fields link records and are not names.
+
+| Table | Field | Meaning |
+|---|---|---|
+| Orders | order_id; customer_id; order_status | Order key; customer record key; lifecycle status |
+| Orders | order_purchase_timestamp; order_approved_at | Purchase time; approval time |
+| Orders | order_delivered_carrier_date; order_delivered_customer_date | Handoff to carrier; actual delivery time |
+| Orders | order_estimated_delivery_date | Estimated customer delivery date |
+| Items | order_id; order_item_id; product_id; seller_id | Order, line sequence, product, and seller identifiers |
+| Items | shipping_limit_date; price; freight_value | Seller shipping deadline; item price and freight in BRL |
+| Payments | order_id; payment_sequential; payment_type | Order; payment record sequence; method |
+| Payments | payment_installments; payment_value | Number of installments; value in BRL |
+| Reviews | review_id; order_id; review_score | Review/order IDs; 1–5 customer score |
+| Reviews | review_comment_title; review_comment_message | Optional review text fields |
+| Reviews | review_creation_date; review_answer_timestamp | Review creation and response timestamps |
+| Customers | customer_id; customer_unique_id | Order-linked customer record; stable customer key |
+| Customers | customer_zip_code_prefix; customer_city; customer_state | Postal prefix, city, state |
+| Products | product_id; product_category_name | Product key; Portuguese product category |
+| Products | product_name_lenght; product_description_lenght; product_photos_qty | Name/description character lengths (source spelling); photo count |
+| Products | product_weight_g; product_length_cm; product_height_cm; product_width_cm | Product physical measurements |
+| Sellers | seller_id; seller_zip_code_prefix; seller_city; seller_state | Seller key and location fields |
+| Geolocation | geolocation_zip_code_prefix; geolocation_lat; geolocation_lng | Postal prefix and latitude/longitude |
+| Geolocation | geolocation_city; geolocation_state | City and state labels |
+| Category translation | product_category_name; product_category_name_english | Portuguese category and English label |
+| Marketing leads | mql_id; first_contact_date; landing_page_id; origin | Lead key, first contact, landing page, acquisition source |
+| Closed deals | mql_id; seller_id; sdr_id; sr_id; won_date | Lead/seller/representative identifiers and deal date |
+| Closed deals | business_segment; lead_type; lead_behaviour_profile | Segment, lead category, behavior profile |
+| Closed deals | has_company; has_gtin; average_stock; business_type | Company/barcode indicators, stock field, seller business type |
+| Closed deals | declared_product_catalog_size; declared_monthly_revenue | Seller-declared catalog size and monthly revenue |
+| CPI Table 14 | year; month; yoy_cpi_percent; date | Source year/month, year-on-year CPI percentage, constructed monthly date |
+| Online Retail II | Invoice; StockCode; Description | Invoice number, stock item code, item description |
+| Online Retail II | Quantity; InvoiceDate; Price; Customer ID; Country | Quantity, timestamp, unit price in source currency, customer ID, country |
+
+Full exact headers and storage types for all 11 CSVs are in `04_ANALYSIS/variable_dictionary_types.csv`.
